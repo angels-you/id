@@ -36,7 +36,7 @@ func testPool(u testing.TB) *pgxpool.Pool {
 func seqName(u testing.TB, pool *pgxpool.Pool) string {
 	name := fmt.Sprintf("test_%d", time.Now().UnixNano())
 	u.Cleanup(func() {
-		pool.Exec(context.Background(), "DROP SEQUENCE IF EXISTS "+pgPrefix+name)
+		pool.Exec(context.Background(), "DROP SEQUENCE IF EXISTS "+DefaultPrefix+name)
 	})
 	return name
 }
@@ -45,6 +45,26 @@ func TestPostgresRanges(u *testing.T) {
 	pool := testPool(u)
 	name := seqName(u, pool)
 	expect(u, NewPostgres(1, pool).New(name, 3), 1, 10)
+}
+
+func TestPostgresPrefix(u *testing.T) {
+	pool := testPool(u)
+	ctx := context.Background()
+	name := seqName(u, pool)
+	u.Cleanup(func() { pool.Exec(context.Background(), "DROP SEQUENCE IF EXISTS test_pfx_"+name) })
+
+	expect(u, NewPostgres(1, pool).Prefix("test_pfx_").New(name, 10), 1, 1)
+
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relkind = 'S' AND relname = ANY($1)`,
+		[]string{"test_pfx_" + name, DefaultPrefix + name}).Scan(&n); err != nil {
+		u.Fatal(err)
+	}
+	if n != 1 {
+		u.Fatalf("want only test_pfx_%s, found %d sequences", name, n)
+	}
+	// The default prefix is an independent sequence.
+	expect(u, NewPostgres(1, pool).New(name, 10), 1, 1)
 }
 
 func TestPostgresIndependentSequences(u *testing.T) {
@@ -109,16 +129,16 @@ func TestPostgresSequenceLimit(u *testing.T) {
 	name := seqName(u, pool)
 	db := NewPostgres(1, pool)
 
-	if _, _, err := db.reserve(ctx, name, 5); err != nil { // creates the sequence
+	if _, _, err := db.reserve(ctx, DefaultPrefix+name, 5); err != nil { // creates the sequence
 		u.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, fmt.Sprintf("ALTER SEQUENCE %s RESTART WITH %d", pgPrefix+name, sfFlag-5)); err != nil {
+	if _, err := pool.Exec(ctx, fmt.Sprintf("ALTER SEQUENCE %s RESTART WITH %d", DefaultPrefix+name, sfFlag-5)); err != nil {
 		u.Fatal(err)
 	}
 	g := db.New(name, 5)
 	expect(u, g, int(sfFlag-5), int(sfFlag-1))
 
-	if _, _, err := db.reserve(ctx, name, 5); err == nil {
+	if _, _, err := db.reserve(ctx, DefaultPrefix+name, 5); err == nil {
 		u.Fatal("expected MAXVALUE error")
 	}
 	if id := g.Int(); id < int(sfFlag) {
@@ -136,7 +156,7 @@ func TestPostgresUnavailable(u *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, _, err := db.reserve(ctx, "a", 10); err == nil {
+	if _, _, err := db.reserve(ctx, DefaultPrefix+"a", 10); err == nil {
 		u.Fatal("expected error")
 	}
 
@@ -160,12 +180,12 @@ func BenchmarkPostgresReserve(u *testing.B) {
 	ctx := context.Background()
 	db := NewPostgres(1, pool)
 	name := seqName(u, pool)
-	if _, _, err := db.reserve(ctx, name, 1); err != nil {
+	if _, _, err := db.reserve(ctx, DefaultPrefix+name, 1); err != nil {
 		u.Fatal(err)
 	}
 	u.ReportAllocs()
 	for u.Loop() {
-		if _, _, err := db.reserve(ctx, name, 1); err != nil {
+		if _, _, err := db.reserve(ctx, DefaultPrefix+name, 1); err != nil {
 			u.Fatal(err)
 		}
 	}

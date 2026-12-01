@@ -7,7 +7,7 @@
 //
 // Unused IDs of a reserved range are lost on restart; gaps are expected.
 // If the backend fails when a range runs out, the Generator returns snowflake
-// IDs (>= 1<<62, never colliding with sequence IDs) and retries the backend at
+// IDs (>= 1<<52, never colliding with sequence IDs) and retries the backend at
 // most once per retryInterval.
 package id
 
@@ -19,8 +19,12 @@ import (
 	"time"
 )
 
+// DefaultPrefix is prepended to sequence names in storage
+// (e.g. "accounts" -> SEQUENCE remid_accounts). Change it with Provider.Prefix.
+const DefaultPrefix = "remid_"
+
 const (
-	maxNameLen     = 50
+	maxNameLen     = 63 // prefix + name; PostgreSQL identifier limit
 	attemptTimeout = time.Second
 )
 
@@ -29,7 +33,10 @@ var retryInterval = time.Second
 // Provider creates Generators backed by one storage. Each backend
 // (NewPostgres, ...) only implements range reservation.
 type Provider struct {
-	// reserve atomically reserves the next range [from, to] of name.
+	prefix string
+
+	// reserve atomically reserves the next range [from, to] of name
+	// (already prefixed).
 	// step is a hint; the backend may return ranges of another size.
 	reserve func(ctx context.Context, name string, step int64) (from, to int64, err error)
 
@@ -37,17 +44,29 @@ type Provider struct {
 	fallback *snowflake
 }
 
+// Prefix sets the prefix of sequence names in storage (default DefaultPrefix,
+// may be empty) and returns p. It affects Generators created after the call.
+// prefix must consist of [a-z0-9_]; otherwise Prefix panics.
+func (p *Provider) Prefix(prefix string) *Provider {
+	if prefix != "" && !validName(prefix) {
+		panic(fmt.Sprintf("id: invalid prefix %q", prefix))
+	}
+	p.prefix = prefix
+	return p
+}
+
 // New returns a Generator for the named sequence. It does not touch storage
-// until the first ID is requested. name must be 1-50 chars of [a-z0-9_],
-// step > 0; otherwise New panics.
+// until the first ID is requested. name must be [a-z0-9_], prefix+name at most
+// 63 chars and not starting with a digit, step > 0; otherwise New panics.
 func (p *Provider) New(name string, step int) Generator {
-	if !validName(name) {
-		panic(fmt.Sprintf("id: invalid sequence name %q", name))
+	full := p.prefix + name
+	if name == "" || !validName(full) || full[0] <= '9' {
+		panic(fmt.Sprintf("id: invalid sequence name %q", full))
 	}
 	if step <= 0 || int64(step) >= sfFlag {
-		panic(fmt.Sprintf("id: step must be in 1..2^62-1, got %d", step))
+		panic(fmt.Sprintf("id: step must be in 1..2^52-1, got %d", step))
 	}
-	return &sequence{p: p, name: name, step: int64(step)}
+	return &sequence{p: p, name: full, step: int64(step)}
 }
 
 type sequence struct {

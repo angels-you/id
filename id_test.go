@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -62,6 +63,56 @@ func TestNewValidation(u *testing.T) {
 		}()
 	}
 	p.New("accounts_2", 1000)
+}
+
+func TestPrefix(u *testing.T) {
+	var got string
+	p := &Provider{prefix: DefaultPrefix, fallback: newSnowflake(1), reserve: func(_ context.Context, name string, _ int64) (int64, int64, error) {
+		got = name
+		return 1, 10, nil
+	}}
+	p.New("accounts", 10).Int()
+	if got != "remid_accounts" {
+		u.Fatalf("default prefix: got %q", got)
+	}
+	p.Prefix("app_").New("accounts", 10).Int()
+	if got != "app_accounts" {
+		u.Fatalf("custom prefix: got %q", got)
+	}
+	p.Prefix("").New("accounts", 10).Int()
+	if got != "accounts" {
+		u.Fatalf("empty prefix: got %q", got)
+	}
+
+	for _, bad := range []string{"App_", "a-b", "a b"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					u.Errorf("Prefix(%q): expected panic", bad)
+				}
+			}()
+			p.Prefix(bad)
+		}()
+	}
+
+	// prefix+name: max 63 chars, must not start with a digit.
+	p.Prefix("remid_")
+	p.New(strings.Repeat("a", 63-len("remid_")), 1)
+	for _, c := range []struct{ prefix, name string }{
+		{"remid_", strings.Repeat("a", 64-len("remid_"))},
+		{"", "1accounts"},
+		{"1_", "accounts"},
+		{"remid_", ""},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					u.Errorf("%q+%q: expected panic", c.prefix, c.name)
+				}
+			}()
+			p.Prefix(c.prefix).New(c.name, 1)
+		}()
+	}
 }
 
 func TestRanges(u *testing.T) {
@@ -136,9 +187,10 @@ func TestSnowflake(u *testing.T) {
 
 	g := NewSnowflake(MaxNode)
 	prev := 0
-	for range 10000 { // > 2048 per ms: borrows next ms
+	start := time.Now()
+	for range 1000 { // > 16 per ms: waits for the next ms
 		id := g.Int()
-		if id <= prev || id < int(sfFlag) {
+		if id <= prev || id < int(sfFlag) || id > MaxSafe {
 			u.Fatalf("got %d after %d", id, prev)
 		}
 		if node := id >> sfSeqBits & MaxNode; node != MaxNode {
@@ -146,7 +198,14 @@ func TestSnowflake(u *testing.T) {
 		}
 		prev = id
 	}
-	generate(u, []Generator{NewSnowflake(1), NewSnowflake(2)}, 8, 5000)
+	// Must not run ahead of the clock: 1000 IDs need >= 1000/16 ms.
+	if ms := time.Since(start).Milliseconds(); ms < 1000/16-1 {
+		u.Fatalf("1000 IDs in %d ms: clock ran ahead", ms)
+	}
+	if last := int64(prev) >> (sfNodeBits + sfSeqBits) & (1<<sfTimeBits - 1); last > sfNow()+1 {
+		u.Fatalf("snowflake time %d ahead of clock %d", last, sfNow())
+	}
+	generate(u, []Generator{NewSnowflake(1), NewSnowflake(2)}, 8, 500)
 }
 
 // generate takes n IDs in each of workers goroutines per generator and fails
