@@ -1,0 +1,8 @@
+.vscode
+.idea
+.DS_Store
+claude.md
+CLAUDE.md
+*.test
+*.out
+*.prof
