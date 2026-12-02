@@ -2,7 +2,6 @@ package id
 
 import (
 	"fmt"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -53,9 +52,10 @@ func newSnowflake(node int) *snowflake {
 	return &snowflake{node: int64(node)}
 }
 
-func (s *snowflake) Int() int       { return int(s.nextID()) }
-func (s *snowflake) Uint() uint     { return uint(s.nextID()) }
-func (s *snowflake) String() string { return strconv.FormatInt(s.nextID(), 10) }
+func (s *snowflake) Int() int             { return int(s.nextID()) }
+func (s *snowflake) Uint() uint           { return uint(s.nextID()) }
+func (s *snowflake) String() string       { return format(s.nextID()) }
+func (s *snowflake) Parse(str string) int { return parse(str) }
 
 func sfNow() int64 { return time.Since(sfEpoch).Milliseconds() }
 

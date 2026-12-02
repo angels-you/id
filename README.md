@@ -20,7 +20,7 @@ messages := db.New("messages", 100000)
 
 accounts.Int()    // 1
 accounts.Uint()   // 2
-accounts.String() // "3"
+accounts.String() // "28wrrf2xuq8" (ID 3, see below)
 ```
 
 Sequence names in storage get a prefix, `remid_` by default
@@ -35,6 +35,7 @@ type Generator interface {
 	Int() int
 	Uint() uint
 	String() string
+	Parse(string) int // ID of a String() value; 0 if invalid
 }
 ```
 
@@ -42,6 +43,25 @@ Generators are safe for concurrent use. Create them once, e.g. at startup.
 
 All IDs are `<= 2^53-1` (`id.MaxSafe`), so they are exact as JavaScript numbers
 and in JSON parsed by JS, as well as in `bigint`/`jsonb`.
+
+## String IDs
+
+`String()` returns an 11-char `[1-9a-z]` string (no `0`) instead of digits. The ID is
+shuffled by a keyed reversible permutation, so neighbouring IDs look unrelated
+and the count of records is hidden:
+
+```go
+id.SetKey(os.Getenv("ID_KEY")) // once at startup, same on all instances
+
+accounts.String()        // e.g. "19yify2h1wn"
+accounts.Parse("3x1i1ltae4r") // 1 (0 if invalid)
+id.Parse("3x1i1ltae4r")  // 1, nil
+id.Format(1)             // "3x1i1ltae4r"
+```
+
+- Set your own key: the default (`id.DefaultKey`) is public.
+- Never change the key: old strings would parse to other IDs.
+- This is obfuscation, not encryption; don't rely on it for access control.
 
 ## How it works
 

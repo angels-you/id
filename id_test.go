@@ -47,6 +47,42 @@ func expect(u *testing.T, g Generator, from, to int) {
 	}
 }
 
+// TestPrint shows how IDs look: go test -run TestPrint -v
+func TestPrint(u *testing.T) {
+	row := func(kind string, id int) {
+		fmt.Printf("%-22s %-17d %s\n", kind, id, Format(id))
+	}
+	fmt.Printf("%-22s %-17s %s\n", "source", "Int()", "String()")
+
+	p, fail := memProvider(1)
+	seq := p.New("accounts", 3)
+	for range 5 {
+		row("sequence", seq.Int()) // 1..5, range of 3 -> crosses a range
+	}
+
+	big, _ := memProvider(1_000_000_000)
+	g := big.New("messages", 100)
+	for range 3 {
+		row("sequence 1e9", g.Int())
+	}
+
+	*fail = 1
+	row("fallback (db down)", p.New("songs", 10).Int())
+
+	sf := NewSnowflake(7)
+	for range 3 {
+		row("snowflake node=7", sf.Int())
+	}
+
+	row("max sequence", int(sfFlag-1))
+	row("MaxSafe", MaxSafe)
+
+	SetKey("my-secret")
+	row("key=my-secret", 1)
+	SetKey(DefaultKey)
+	row("key=default", 1)
+}
+
 func TestNewValidation(u *testing.T) {
 	p, _ := memProvider(1)
 	for _, c := range []struct {
@@ -119,8 +155,8 @@ func TestRanges(u *testing.T) {
 	p, _ := memProvider(1)
 	g := p.New("a", 3)
 	expect(u, g, 1, 10)
-	if s := g.String(); s != "11" {
-		u.Fatalf("String: got %q", s)
+	if v, err := Parse(g.String()); err != nil || v != 11 {
+		u.Fatalf("String: got %d, %v", v, err)
 	}
 }
 
@@ -312,6 +348,11 @@ func BenchmarkSnowflakeParallel(u *testing.B) {
 func ExampleProvider_New() {
 	p, _ := memProvider(1)
 	accounts := p.New("accounts", 1000)
-	fmt.Println(accounts.Int(), accounts.String())
-	// Output: 1 2
+	fmt.Println(accounts.Int())
+	s := accounts.String() // 11 chars, e.g. "1x9k2m4q0zb"
+	v, _ := Parse(s)
+	fmt.Println(len(s), v)
+	// Output:
+	// 1
+	// 11 2
 }

@@ -14,7 +14,6 @@ package id
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -79,9 +78,10 @@ type sequence struct {
 	retryAt time.Time // backend failed; use fallback until then
 }
 
-func (s *sequence) Int() int       { return int(s.nextID()) }
-func (s *sequence) Uint() uint     { return uint(s.nextID()) }
-func (s *sequence) String() string { return strconv.FormatInt(s.nextID(), 10) }
+func (s *sequence) Int() int             { return int(s.nextID()) }
+func (s *sequence) Uint() uint           { return uint(s.nextID()) }
+func (s *sequence) String() string       { return format(s.nextID()) }
+func (s *sequence) Parse(str string) int { return parse(str) }
 
 func (s *sequence) nextID() int64 {
 	s.mu.Lock()
